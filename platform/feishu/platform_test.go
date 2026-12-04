@@ -751,6 +751,7 @@ func TestLark_ThreadIsolationUsesRootSessionKey(t *testing.T) {
 
 	messageID := "om_reply"
 	rootID := "om_root"
+	threadID := "omt_root"
 	chatID := "oc_test"
 	openID := "ou_test"
 	msgType := "text"
@@ -777,6 +778,7 @@ func TestLark_ThreadIsolationUsesRootSessionKey(t *testing.T) {
 			Message: &larkim.EventMessage{
 				MessageId:   &messageID,
 				RootId:      &rootID,
+				ThreadId:    &threadID,
 				ChatId:      &chatID,
 				ChatType:    &chatType,
 				MessageType: &msgType,
@@ -1068,9 +1070,13 @@ func TestBuildPreviewCardJSON_ProgressPayloadUsesStructuredCard(t *testing.T) {
 	if err := json.Unmarshal([]byte(cardJSON), &card); err != nil {
 		t.Fatalf("card JSON is invalid: %v", err)
 	}
-	header, ok := card["header"].(map[string]any)
-	if !ok || header == nil {
-		t.Fatalf("expected header in card json, got %#v", card["header"])
+	// The status is the first body element: a card header cannot be updated
+	// in place, and progress cards are refreshed in place.
+	elements := card["body"].(map[string]any)["elements"].([]any)
+	status, _ := elements[0].(map[string]any)
+	content, _ := status["content"].(string)
+	if status["element_id"] != progressStatusElementID || !strings.Contains(content, "Codex · Running") {
+		t.Fatalf("first body element should be the status line, got %#v", status)
 	}
 }
 
@@ -1684,7 +1690,7 @@ func containsMarkdownLine(content string, want string) bool {
 	return false
 }
 
-func TestBuildCardJSONWithStatusFooter_SharesCardTableBudget(t *testing.T) {
+func TestBuildCardJSONWithStatusFooter_BodyRowsLeaveFooterTableBudget(t *testing.T) {
 	body := strings.Join([]string{
 		"| A |",
 		"|---|",
@@ -1705,11 +1711,11 @@ func TestBuildCardJSONWithStatusFooter_SharesCardTableBudget(t *testing.T) {
 	}, "\n")
 
 	content := strings.Join(collectCardMarkdownContents(t, buildCardJSONWithStatusFooter(body, footer)), "\n")
-	if !strings.Contains(content, "| C |\n|---|\n| 3 |") {
-		t.Fatalf("third table should remain renderable, got %q", content)
+	if !strings.Contains(content, "| C |\n|---|\n| 3 |") || !strings.Contains(content, "| D |\n|---|\n| 4 |") {
+		t.Fatalf("footer tables should remain renderable after body uses row components, got %q", content)
 	}
-	if !strings.Contains(content, "```\n| D |\n|---|\n| 4 |\n```") {
-		t.Fatalf("fourth table across card elements should be downgraded, got %q", content)
+	if strings.Contains(content, "```\n| D |") {
+		t.Fatalf("footer table was unnecessarily downgraded, got %q", content)
 	}
 }
 
@@ -2579,7 +2585,7 @@ func TestCmdAction_WithAfterClick_DispatchesAndReturnsCard(t *testing.T) {
 func TestCmdAction_SharedInteractiveResultUpdatesClickedCard(t *testing.T) {
 	for _, command := range []string{"/decision token allow", "/async-answer token option 1"} {
 		t.Run(command, func(t *testing.T) {
-			platformAny, err := New(map[string]any{"app_id": "cli_xxx", "app_secret": "secret", "enable_feishu_card": true})
+			platformAny, err := New(map[string]any{"app_id": "cli_xxx", "app_secret": "secret", "enable_feishu_card": true, "domain": stubOpenAPIDomain(t)})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -2606,15 +2612,20 @@ func TestCmdAction_SharedInteractiveResultUpdatesClickedCard(t *testing.T) {
 			if header["template"] != "green" || header["title"].(map[string]any)["content"] != "✅ Accepted" {
 				t.Fatalf("callback card header = %#v", header)
 			}
-			if got := <-seen; got != command {
-				t.Fatalf("dispatched command = %q, want %q", got, command)
+			select {
+			case got := <-seen:
+				if got != command {
+					t.Fatalf("dispatched command = %q, want %q", got, command)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatalf("expected command %q to be dispatched", command)
 			}
 		})
 	}
 }
 
 func TestCmdAction_SharedInteractiveTimeoutClaimsCallback(t *testing.T) {
-	platformAny, err := New(map[string]any{"app_id": "cli_xxx", "app_secret": "secret", "enable_feishu_card": true})
+	platformAny, err := New(map[string]any{"app_id": "cli_xxx", "app_secret": "secret", "enable_feishu_card": true, "domain": stubOpenAPIDomain(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
