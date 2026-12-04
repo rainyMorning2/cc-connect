@@ -77,6 +77,12 @@ func projectSettingsEdits(original []byte, cfg *Config, index int, u ProjectSett
 	if u.DisabledCommands != nil {
 		add("projects", "disabled_commands", project.DisabledCommands)
 	}
+	if u.ShowUsage5h != nil {
+		add("projects", "show_usage_5h", *project.ShowUsage5h)
+	}
+	if u.ShowUsageWeek != nil {
+		add("projects", "show_usage_week", *project.ShowUsageWeek)
+	}
 	if u.ShowContextIndicator != nil {
 		add("projects", "show_context_indicator", *project.ShowContextIndicator)
 	}
